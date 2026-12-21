@@ -348,58 +348,65 @@ private fun FixerScreen(resumeTick: Int) {
         }
         scope.launch {
             busy = true
-            localeLog = null
-            progressValue = 0.05f
-            progressLabel = "Bước 1/5: Quét toàn bộ ứng dụng trên máy..."
-            val allPkgs = LocalAdbManager.listPackages(false)
-            val userPkgs = LocalAdbManager.listPackages(true)
-            val (viTargets, sysEnTargets) = FixerLogic.classifyLocaleTargets(allPkgs, userPkgs)
-
-            progressValue = 0.12f
-            progressLabel = "Bước 2/5: Đặt chuỗi ngôn ngữ chuẩn vi-VN,en-GB,en-US..."
-            val sysLoc = LocalAdbManager.setSystemLocales(context, "vi-VN,en-GB,en-US")
-
-            progressValue = 0.22f
-            progressLabel = "Bước 3/5: Áp dụng Việt → Anh cho toàn bộ app (0/${viTargets.size})..."
-            val (viOk, viSec) = LocalAdbManager.applyBatchAppLocales(
-                packages = viTargets,
-                localeTag = "vi-VN,en-GB,en-US"
-            ) { done, total ->
-                progressValue = 0.22f + 0.62f * (done.toFloat() / total.coerceAtLeast(1))
-                progressLabel = "Bước 3/5: Áp dụng Việt → Anh (${done}/${total})..."
-            }
-
-            progressValue = 0.85f
-            progressLabel = "Bước 4/5: Khóa Tiếng Anh trình cài APK..."
-            val (enOk, enSec) = LocalAdbManager.applyBatchAppLocales(
-                packages = sysEnTargets,
-                localeTag = "en-US"
-            ) { done, total ->
-                progressValue = 0.85f + 0.06f * (done.toFloat() / total.coerceAtLeast(1))
-                progressLabel = "Bước 4/5: Khóa English trình cài APK (${done}/${total})..."
-            }
-
-            progressValue = 0.92f
-            progressLabel = "Bước 5/5: Làm mới Thư viện, Cài đặt & Màn hình chính..."
-            LocalAdbManager.restartSafeUiApps(allPkgs)
-            val vnImeName = LocalAdbManager.preferVietnameseKeyboardIfNeeded(allPkgs)
-            val secBlocked = viSec || enSec || FixerLogic.isSecurityDenial(sysLoc.output)
-
-            progressValue = 1f
-            progressLabel = "Hoàn tất Việt hóa & sạch chữ Trung 100%"
-            localeLog = buildString {
-                appendLine("Hệ thống: ${if (sysLoc.ok) sysLoc.output else "Bị chặn (${sysLoc.output})"}")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    appendLine("Chuỗi Việt → Anh (vi-VN,en-GB,en-US): $viOk/${viTargets.size} gói • Trình cài APK (EN): $enOk/${sysEnTargets.size}")
+            try {
+                localeLog = null
+                progressValue = 0.05f
+                progressLabel = "Bước 1/5: Quét toàn bộ ứng dụng trên máy..."
+                val allPkgs = LocalAdbManager.listPackages(false)
+                if (allPkgs.isEmpty()) {
+                    localeLog = "Mất kết nối ADB khi đọc danh sách ứng dụng — hãy bấm 'Kết nối ngay' rồi chạy lại."
+                    return@launch
                 }
-                if (vnImeName != null) appendLine("Bàn phím: Đã chuyển sang $vnImeName (Tiếng Việt)")
-                if (secBlocked) {
-                    appendLine("Lưu ý: bật 'USB debugging (Security settings)' rồi chạy lại nếu bị chặn.")
+                val userPkgs = LocalAdbManager.listPackages(true)
+                val (viTargets, sysEnTargets) = FixerLogic.classifyLocaleTargets(allPkgs, userPkgs)
+
+                progressValue = 0.12f
+                progressLabel = "Bước 2/5: Đặt chuỗi ngôn ngữ chuẩn vi-VN,en-GB,en-US..."
+                val sysLoc = LocalAdbManager.setSystemLocales(context, "vi-VN,en-GB,en-US")
+
+                progressValue = 0.22f
+                progressLabel = "Bước 3/5: Áp dụng Việt → Anh cho toàn bộ app (0/${viTargets.size})..."
+                val (viOk, viSec) = LocalAdbManager.applyBatchAppLocales(
+                    packages = viTargets,
+                    localeTag = "vi-VN,en-GB,en-US"
+                ) { done, total ->
+                    progressValue = 0.22f + 0.62f * (done.toFloat() / total.coerceAtLeast(1))
+                    progressLabel = "Bước 3/5: Áp dụng Việt → Anh (${done}/${total})..."
                 }
-                append("Khởi động lại máy 1 lần nếu thanh trạng thái chưa cập nhật đủ.")
+
+                progressValue = 0.85f
+                progressLabel = "Bước 4/5: Khóa Tiếng Anh trình cài APK..."
+                val (enOk, enSec) = LocalAdbManager.applyBatchAppLocales(
+                    packages = sysEnTargets,
+                    localeTag = "en-US"
+                ) { done, total ->
+                    progressValue = 0.85f + 0.06f * (done.toFloat() / total.coerceAtLeast(1))
+                    progressLabel = "Bước 4/5: Khóa English trình cài APK (${done}/${total})..."
+                }
+
+                progressValue = 0.92f
+                progressLabel = "Bước 5/5: Làm mới Thư viện, Cài đặt & Màn hình chính..."
+                LocalAdbManager.restartSafeUiApps(allPkgs)
+                val vnImeName = LocalAdbManager.preferVietnameseKeyboardIfNeeded(allPkgs)
+                val secBlocked = viSec || enSec || FixerLogic.isSecurityDenial(sysLoc.output)
+
+                progressValue = 1f
+                progressLabel = "Hoàn tất Việt hóa & sạch chữ Trung 100%"
+                localeLog = buildString {
+                    appendLine("Hệ thống: ${if (sysLoc.ok) sysLoc.output else "Bị chặn (${sysLoc.output})"}")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        appendLine("Chuỗi Việt → Anh (vi-VN,en-GB,en-US): $viOk/${viTargets.size} gói • Trình cài APK (EN): $enOk/${sysEnTargets.size}")
+                    }
+                    if (vnImeName != null) appendLine("Bàn phím: Đã chuyển sang $vnImeName (Tiếng Việt)")
+                    if (secBlocked) {
+                        appendLine("Lưu ý: bật 'USB debugging (Security settings)' rồi chạy lại nếu bị chặn.")
+                    }
+                    append("Khởi động lại máy 1 lần nếu thanh trạng thái chưa cập nhật đủ.")
+                }
+            } finally {
+                busy = false
+                loadState()
             }
-            busy = false
-            loadState()
         }
     }
 
@@ -423,25 +430,32 @@ private fun FixerScreen(resumeTick: Int) {
         }
         scope.launch {
             busy = true
-            progressValue = 0.25f
-            progressLabel = "Đang mở khóa Google Photos trong trình chọn ảnh..."
-            val allPkgs = LocalAdbManager.listPackages(false)
-            progressValue = 0.65f
-            val res = LocalAdbManager.enableGooglePhotosCloudPicker(allPkgs)
-            progressValue = 1f
-            progressLabel = if (res.ok) "Đã mở khóa ảnh Google Photos" else "Không thể mở khóa Google Photos"
-            localeLog = if (res.ok) {
-                val opened = openCloudMediaSettings(context)
-                if (opened) {
-                    "Đã mở khóa Google Photos (${res.output}). Hãy bấm chọn 'Google Photos' trên màn hình vừa mở."
-                } else {
-                    "Đã mở khóa Google Photos (${res.output}). Vào Cài đặt → Ứng dụng nghe nhìn trên đám mây để chọn Google Photos."
+            try {
+                progressValue = 0.25f
+                progressLabel = "Đang mở khóa Google Photos trong trình chọn ảnh..."
+                val allPkgs = LocalAdbManager.listPackages(false)
+                if (allPkgs.isEmpty()) {
+                    localeLog = "Mất kết nối ADB — hãy bấm 'Kết nối ngay' rồi thử lại."
+                    return@launch
                 }
-            } else {
-                res.output
+                progressValue = 0.65f
+                val res = LocalAdbManager.enableGooglePhotosCloudPicker(allPkgs)
+                progressValue = 1f
+                progressLabel = if (res.ok) "Đã mở khóa ảnh Google Photos" else "Không thể mở khóa Google Photos"
+                localeLog = if (res.ok) {
+                    val opened = openCloudMediaSettings(context)
+                    if (opened) {
+                        "Đã mở khóa Google Photos (${res.output}). Hãy bấm chọn 'Google Photos' trên màn hình vừa mở."
+                    } else {
+                        "Đã mở khóa Google Photos (${res.output}). Vào Cài đặt → Ứng dụng nghe nhìn trên đám mây để chọn Google Photos."
+                    }
+                } else {
+                    res.output
+                }
+            } finally {
+                busy = false
+                loadState()
             }
-            busy = false
-            loadState()
         }
     }
 
@@ -453,72 +467,79 @@ private fun FixerScreen(resumeTick: Int) {
         }
         scope.launch {
             busy = true
-            notifyLog = null
-            progressValue = 0.08f
-            progressLabel = "Bước 1/5: Tắt Doze, SmartPower & cắt mạng khi ngủ..."
-            val allPkgs = LocalAdbManager.listPackages(false)
-            val userPkgs = LocalAdbManager.listPackages(true)
-            val customProtected = (milletSet + dozeSet) intersect userPkgs
-            val (fcmTargets, priorityTargets) = FixerLogic.resolveTargets(allPkgs, customProtected)
-            val kaAll = fcmTargets + priorityTargets
+            try {
+                notifyLog = null
+                progressValue = 0.08f
+                progressLabel = "Bước 1/5: Quét ứng dụng & tắt Doze, SmartPower..."
+                val allPkgs = LocalAdbManager.listPackages(false)
+                if (allPkgs.isEmpty()) {
+                    notifyLog = "Mất kết nối ADB khi quét ứng dụng — hãy bấm 'Kết nối ngay' rồi chạy lại."
+                    return@launch
+                }
+                val userPkgs = LocalAdbManager.listPackages(true)
+                val customProtected = (milletSet + dozeSet) intersect userPkgs
+                val (fcmTargets, priorityTargets) = FixerLogic.resolveTargets(allPkgs, customProtected)
+                val kaAll = fcmTargets + priorityTargets
 
-            var secBlocked = false
-            val (sysOk, sysSec) = LocalAdbManager.applySystemKeepAlive(true)
-            if (sysSec) secBlocked = true
+                var secBlocked = false
+                val (sysOk, sysSec) = LocalAdbManager.applySystemKeepAlive(true)
+                if (sysSec) secBlocked = true
 
-            progressValue = 0.26f
-            progressLabel = "Bước 2/5: Ghi ${kaAll.size} gói vào MILLET & báo thức..."
-            val milletRes = LocalAdbManager.updateMilletNoRestrict(add = kaAll)
-            val alarmRes = LocalAdbManager.updatePowerAlarmWhitelist(add = kaAll)
-            if (FixerLogic.isSecurityDenial(milletRes.output) || FixerLogic.isSecurityDenial(alarmRes.output)) {
-                secBlocked = true
-            }
+                progressValue = 0.26f
+                progressLabel = "Bước 2/5: Ghi ${kaAll.size} gói vào MILLET & báo thức..."
+                val milletRes = LocalAdbManager.updateMilletNoRestrict(add = kaAll)
+                val alarmRes = LocalAdbManager.updatePowerAlarmWhitelist(add = kaAll)
+                if (FixerLogic.isSecurityDenial(milletRes.output) || FixerLogic.isSecurityDenial(alarmRes.output)) {
+                    secBlocked = true
+                }
 
-            progressValue = 0.42f
-            progressLabel = "Bước 3/5: Khóa PowerKeeper ghi đè..."
-            val pkRes = if (isXiaomi) {
-                LocalAdbManager.setPowerKeeperRestricted(true)
-            } else {
-                ShellResult(0, "SKIP")
-            }
-            if (FixerLogic.isSecurityDenial(pkRes.output)) secBlocked = true
-
-            progressValue = 0.52f
-            progressLabel = "Bước 4/5: Miễn Doze, Tự khởi chạy & gọi nền (0/${kaAll.size})..."
-            val (kaOk, kaSec, miuiBlocked) = LocalAdbManager.applyBatchAppKeepAlive(
-                packages = kaAll,
-                allow = true,
-                tryMiuiOps = isXiaomi
-            ) { done, total ->
-                progressValue = 0.52f + 0.36f * (done.toFloat() / total.coerceAtLeast(1))
-                progressLabel = "Bước 4/5: Miễn Doze & quyền nền ($done/$total)..."
-            }
-            if (kaSec) secBlocked = true
-
-            progressValue = 0.92f
-            progressLabel = "Bước 5/5: Đánh thức & kiểm tra kết nối Google Push (FCM)..."
-            val fcmConnected = LocalAdbManager.wakeAndCheckFcm()
-
-            progressValue = 1f
-            progressLabel = "Hoàn tất Fix thông báo 100%"
-            notifyLog = buildString {
-                appendLine("Hệ thống: ${if (sysOk) "OK (Doze/SmartPower)" else "Một phần bị hạn chế"} • MILLET: ${if (milletRes.ok) "${kaAll.size} gói" else milletRes.output}")
-                if (isXiaomi) {
-                    appendLine("PowerKeeper: ${if (pkRes.ok) "Đã khóa ghi đè" else pkRes.output} • Miễn Doze: $kaOk/${kaAll.size}")
+                progressValue = 0.42f
+                progressLabel = "Bước 3/5: Khóa PowerKeeper ghi đè..."
+                val pkRes = if (isXiaomi) {
+                    LocalAdbManager.setPowerKeeperRestricted(true)
                 } else {
-                    appendLine("Miễn Doze & quyền nền: $kaOk/${kaAll.size} ứng dụng")
+                    ShellResult(0, "SKIP")
                 }
-                appendLine("Google Push (FCM): ${if (fcmConnected) "Đang kết nối (Connected ✓)" else "Chưa kết nối — kiểm tra mạng hoặc mở *#*#426#*#*"}")
-                if (secBlocked) {
-                    appendLine("Lưu ý: một vài cờ global cần bật 'USB debugging (Security settings)' nếu muốn tắt thêm Freezer.")
+                if (FixerLogic.isSecurityDenial(pkRes.output)) secBlocked = true
+
+                progressValue = 0.52f
+                progressLabel = "Bước 4/5: Mở đánh thức app đã đóng & miễn Doze (0/${kaAll.size})..."
+                val (kaOk, kaSec, miuiBlocked) = LocalAdbManager.applyBatchAppKeepAlive(
+                    packages = kaAll,
+                    allow = true,
+                    tryMiuiOps = isXiaomi
+                ) { done, total ->
+                    progressValue = 0.52f + 0.36f * (done.toFloat() / total.coerceAtLeast(1))
+                    progressLabel = "Bước 4/5: Đánh thức nền & miễn Doze ($done/$total)..."
                 }
-                if (miuiBlocked) {
-                    appendLine("Bật thêm Tự khởi chạy & Không hạn chế pin cho Zalo/Messenger bên dưới.")
+                if (kaSec) secBlocked = true
+
+                progressValue = 0.92f
+                progressLabel = "Bước 5/5: Đánh thức & kiểm tra kết nối Google Push (FCM)..."
+                val fcmConnected = LocalAdbManager.wakeAndCheckFcm()
+
+                progressValue = 1f
+                progressLabel = "Hoàn tất Fix thông báo 100%"
+                notifyLog = buildString {
+                    appendLine("Hệ thống: ${if (sysOk) "OK (Doze/SmartPower)" else "Một phần bị hạn chế"} • MILLET: ${if (milletRes.ok) "${kaAll.size} gói" else milletRes.output}")
+                    if (isXiaomi) {
+                        appendLine("PowerKeeper: ${if (pkRes.ok) "Đã khóa ghi đè" else pkRes.output} • Bảo vệ app đã đóng: $kaOk/${kaAll.size}")
+                    } else {
+                        appendLine("Miễn Doze & đánh thức nền: $kaOk/${kaAll.size} ứng dụng")
+                    }
+                    appendLine("Google Push (FCM): ${if (fcmConnected) "Đang kết nối (Connected ✓)" else "Chưa kết nối — kiểm tra mạng hoặc mở *#*#426#*#*"}")
+                    if (secBlocked) {
+                        appendLine("Lưu ý: một vài cờ global cần bật 'USB debugging (Security settings)' nếu muốn tắt thêm Freezer.")
+                    }
+                    if (miuiBlocked) {
+                        appendLine("Bật thêm Tự khởi chạy & Không hạn chế pin cho Zalo/Messenger bên dưới.")
+                    }
+                    append("Đã bật Tự khởi chạy + Liên kết khởi chạy nền (10008/10053) và gỡ trạng thái stopped — vuốt đóng app không cần bấm ổ khóa vẫn nhận thông báo.")
                 }
-                append("Mẹo: khóa Zalo/Messenger trong màn hình Đa nhiệm để tránh vuốt tay đóng nền.")
+            } finally {
+                busy = false
+                loadState()
             }
-            busy = false
-            loadState()
         }
     }
 
@@ -1037,7 +1058,7 @@ private fun FixerScreen(resumeTick: Int) {
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "Bảo vệ MILLET & báo thức, tắt Doze/SmartPower/cắt mạng khi ngủ, mở Tự khởi chạy và đánh thức FCM",
+                                            text = "Mở đánh thức khi vuốt đóng app (10008/10053, unstop), tắt Doze/SmartPower & đánh thức Google Push (không cần bấm ổ khóa)",
                                             fontSize = 12.5.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             lineHeight = 17.sp

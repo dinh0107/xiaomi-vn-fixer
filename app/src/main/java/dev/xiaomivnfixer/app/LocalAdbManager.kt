@@ -9,17 +9,19 @@ import android.os.Build
 import android.os.LocaleList
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbPairingRequiredException
-import io.github.muntashirakon.adb.LocalServices
+import io.github.muntashirakon.adb.AdbStream
 import io.github.muntashirakon.adb.android.AndroidUtils
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicReference
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -382,26 +384,64 @@ object LocalAdbManager {
         }
     }
 
-    suspend fun shell(command: String): ShellResult = withContext(Dispatchers.IO) {
+    suspend fun shell(command: String, timeoutMs: Long = 15_000L): ShellResult = withContext(Dispatchers.IO) {
         execMutex.withLock {
             val mgr = manager
             if (mgr == null || !mgr.isConnected) {
                 _state.value = AdbState.Disconnected
                 return@withLock ShellResult(-1, "ADB chưa kết nối")
             }
+            val activeStream = AtomicReference<AdbStream?>(null)
             try {
-                val fullCmd = "$command; echo ${FixerLogic.EXIT_MARKER}\$?"
-                val stream = mgr.openStream(LocalServices.SHELL, fullCmd)
-                val raw = stream.use { s ->
-                    s.openInputStream().bufferedReader().use { it.readText() }
+                // Raw openStream("shell:...") avoids LocalServices.SHELL double-quoting spaced commands,
+                // and stopping at our __RC sentinel avoids libadb-android 3.1.1's mPendingClose read deadlock.
+                val fullCmd = "$command; __xvf_rc=\$?; echo; echo ${FixerLogic.EXIT_MARKER}\$__xvf_rc"
+                val raw = withTimeoutOrNull(timeoutMs) {
+                    runInterruptible(Dispatchers.IO) {
+                        val stream = mgr.openStream("shell:$fullCmd")
+                        activeStream.set(stream)
+                        stream.use { s -> readUntilSentinelOrClose(s) }
+                    }
+                }
+                if (raw == null) {
+                    runCatching { activeStream.getAndSet(null)?.close() }
+                    return@withLock ShellResult(-2, "Quá thời gian phản hồi lệnh ADB (${timeoutMs / 1000}s)")
                 }
                 val (code, body) = FixerLogic.parseShellOutput(raw)
                 ShellResult(code, body)
             } catch (t: Throwable) {
-                if (!mgr.isConnected) _state.value = AdbState.Disconnected
-                ShellResult(-1, t.message ?: t.javaClass.simpleName)
+                runCatching { activeStream.getAndSet(null)?.close() }
+                val msg = t.message ?: t.javaClass.simpleName
+                if (!mgr.isConnected) {
+                    runCatching { mgr.disconnect() }
+                    _state.value = AdbState.Disconnected
+                }
+                ShellResult(-1, msg)
+            } finally {
+                runCatching { activeStream.getAndSet(null)?.close() }
             }
         }
+    }
+
+    // Works around two libadb-android 3.1.1 AdbStream.read() bugs:
+    // 1) mPendingClose leaves mIsClosed=false when CLSE arrives before the last chunk is read, deadlocking the next read().
+    // 2) Normal EOF throws IOException("Stream closed.") instead of returning -1.
+    private fun readUntilSentinelOrClose(s: AdbStream): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(65536)
+        while (true) {
+            val n = try {
+                s.read(buf, 0, buf.size)
+            } catch (e: java.io.IOException) {
+                if (s.isClosed) -1 else throw e
+            }
+            if (n < 0) break
+            out.write(buf, 0, n)
+            if (FixerLogic.hasCompleteExitSentinel(out.toString(Charsets.UTF_8.name()))) {
+                break
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     suspend fun getStatusSummary(): Map<String, String> {
@@ -441,12 +481,13 @@ object LocalAdbManager {
         add: Iterable<String> = emptyList(),
         remove: Iterable<String> = emptyList()
     ): ShellResult {
-        val existing = shell("settings get system MILLET_NO_RESTRICT_APP").output
-        val merged = FixerLogic.mergeMilletList(existing, add = add, remove = remove)
-        return if (merged.isEmpty()) {
-            shell("settings delete system MILLET_NO_RESTRICT_APP")
-        } else {
-            shell("settings put system MILLET_NO_RESTRICT_APP $merged")
+        val existingRes = shell("settings get system MILLET_NO_RESTRICT_APP")
+        if (!existingRes.ok) return existingRes
+        val merged = FixerLogic.mergeMilletList(existingRes.output, add = add, remove = remove)
+        return when {
+            merged.isNotEmpty() -> shell("settings put system MILLET_NO_RESTRICT_APP '$merged'")
+            add.iterator().hasNext() -> ShellResult(-1, "Không có gói hợp lệ để ghi MILLET")
+            else -> shell("settings delete system MILLET_NO_RESTRICT_APP")
         }
     }
 
@@ -454,8 +495,9 @@ object LocalAdbManager {
         add: Iterable<String> = emptyList(),
         remove: Iterable<String> = emptyList()
     ): ShellResult {
-        val existing = shell("settings get system power_alarm_white_list").output
-        val merged = FixerLogic.mergeCommaTokens(existing, add = add, remove = remove)
+        val existingRes = shell("settings get system power_alarm_white_list")
+        if (!existingRes.ok) return existingRes
+        val merged = FixerLogic.mergeCommaTokens(existingRes.output, add = add, remove = remove)
         return if (merged.isEmpty()) {
             ShellResult(0, "SKIP")
         } else {
@@ -584,6 +626,7 @@ object LocalAdbManager {
                 "settings put system perf_power_freeze_enable false",
                 "settings put system cloud_sleepmode_networkpolicy_enabled off",
                 "settings put system cloud_memFreeze_control 0",
+                "settings put system POWER_SAVE_PRE_HIDE_MODE normal",
                 "device_config set_sync_disabled_for_tests persistent",
                 "device_config put activity_manager max_phantom_processes 2147483647",
                 "settings put global cached_apps_freezer disabled",
@@ -597,19 +640,27 @@ object LocalAdbManager {
                 "settings delete system perf_power_freeze_enable",
                 "settings put system cloud_sleepmode_networkpolicy_enabled on",
                 "settings put system cloud_memFreeze_control 1",
+                "settings put system POWER_SAVE_PRE_HIDE_MODE enhance",
                 "device_config set_sync_disabled_for_tests none",
                 "settings put global cached_apps_freezer default",
                 "settings put global settings_enable_monitor_phantom_procs true",
                 "settings put secure qs_media_resumption 1"
             )
         }
-        var okCount = 0
-        var secDenied = false
-        for (c in cmds) {
-            val r = shell(c)
-            if (r.ok) okCount++
-            if (FixerLogic.isSecurityDenial(r.output)) secDenied = true
+        // Run all system flags in one shell stream so Step 1 finishes in <1s without multi-stream stall risk.
+        val script = buildString {
+            append("ok=0; sec=0; ")
+            for (c in cmds) {
+                append("out=\$($c 2>&1); rc=\$?; ")
+                append("if [ \$rc -eq 0 ]; then ok=\$((ok+1)); ")
+                append("else case \"\$out\" in *SecurityException*|*Permission*denial*) sec=1 ;; esac; fi; ")
+            }
+            append("echo SYS_OK=\$ok; echo SYS_SEC=\$sec")
         }
+        val r = shell(script, timeoutMs = 20_000L)
+        val kv = FixerLogic.parseKeyValues(r.output)
+        val okCount = kv["SYS_OK"]?.toIntOrNull() ?: 0
+        val secDenied = kv["SYS_SEC"] == "1" || FixerLogic.isSecurityDenial(r.output)
         return (okCount > 0) to secDenied
     }
 
@@ -697,7 +748,7 @@ object LocalAdbManager {
             "if [ \"\$RC\" -eq 0 ]; then am start -n $packageName/.MainActivity >/dev/null 2>&1; fi; " +
             "exit \"\$RC\""
         return "rm -f $log; setsid sh -c '$worker' </dev/null >/dev/null 2>&1 & PID=\$!; " +
-            "wait \"\$PID\"; WRC=\$?; cat $log 2>/dev/null; rm -f $log; exit \"\$WRC\""
+            "wait \"\$PID\"; WRC=\$?; cat $log 2>/dev/null; rm -f $log; (exit \"\$WRC\")"
     }
 
     suspend fun silentSelfInstallApk(publicApkPath: String, packageName: String): ShellResult {

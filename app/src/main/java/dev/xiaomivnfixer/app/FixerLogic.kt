@@ -4,6 +4,13 @@ object FixerLogic {
     private val PACKAGE_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
     private val PAIRING_CODE_REGEX = Regex("^\\d{6}$")
     const val EXIT_MARKER = "__RC:"
+    private val EXIT_SENTINEL_TAIL_RE = Regex("(^|[\\r\\n])$EXIT_MARKER-?\\d+[\\r\\n]+$")
+
+    fun hasCompleteExitSentinel(output: String): Boolean {
+        if (output.isEmpty()) return false
+        val tail = if (output.length > 48) output.substring(output.length - 48) else output
+        return EXIT_SENTINEL_TAIL_RE.containsMatchIn(tail)
+    }
 
     val ALLOWED_APP_LOCALES: Set<String> = setOf("vi-VN,en-GB,en-US", "vi-VN,en-US", "vi-VN", "en-US", "empty")
     val ALLOWED_SYSTEM_LOCALES: Set<String> = setOf("vi-VN,en-GB,en-US", "en-US,vi-VN", "vi-VN,en-US", "vi-VN", "en-US")
@@ -195,11 +202,16 @@ object FixerLogic {
         "RUN_ANY_IN_BACKGROUND",
         "WAKE_LOCK",
         "START_FOREGROUND",
-        "SCHEDULE_EXACT_ALARM"
+        "SCHEDULE_EXACT_ALARM",
+        "USE_FULL_SCREEN_INTENT"
     )
 
-    // Xiaomi MIUI/HyperOS vendor ops: 10008 = OP_AUTO_START, 10021 = OP_BACKGROUND_START_ACTIVITY.
-    val MIUI_ALLOW_OPS: List<String> = listOf("10008", "10021")
+    // Xiaomi MIUI/HyperOS vendor ops:
+    // 10008 = OP_AUTO_START (Tự khởi chạy)
+    // 10020 = OP_SHOW_WHEN_LOCKED (Hiển thị trên màn hình khóa)
+    // 10021 = OP_BACKGROUND_START_ACTIVITY (Mở cuộc gọi/popup khi chạy nền)
+    // 10053 = OP_BACKGROUND_AUTO_START / Chain start (Cho phép FCM đánh thức app sau khi đã vuốt đóng)
+    val MIUI_ALLOW_OPS: List<String> = listOf("10008", "10020", "10021", "10053")
 
     // Safe PowerKeeper appops restriction to stop HyperOS/MIUI from wiping MILLET/GMS whitelists (never disable/uninstall powerkeeper).
     val POWERKEEPER_RESTRICT_OPS: List<String> = listOf(
@@ -380,12 +392,17 @@ object FixerLogic {
         val opsPart = STANDARD_ALLOW_OPS.joinToString("; ") { op ->
             "cmd appops set \$p $op $opMode >/dev/null 2>&1"
         }
-        val bucketPart = if (allow) "am set-standby-bucket \$p active >/dev/null 2>&1; " else ""
+        val wakePart = if (allow) {
+            "am set-standby-bucket \$p active >/dev/null 2>&1; " +
+                "cmd appops set --uid \$p USE_FULL_SCREEN_INTENT allow >/dev/null 2>&1; " +
+                "cmd package unstop --user 0 \$p >/dev/null 2>&1; " +
+                "cmd app_hibernation set-state \$p false >/dev/null 2>&1; "
+        } else ""
         val miuiPart = if (allow && includeMiuiOps) {
             MIUI_ALLOW_OPS.joinToString("; ") { op -> "cmd appops set \$p $op allow >/dev/null 2>&1" } + "; "
         } else ""
         return "ok=0; for p in $list; do dumpsys deviceidle whitelist $wlSign\$p >/dev/null 2>&1 && ok=\$((ok+1)); " +
-            "$bucketPart$opsPart; cmd appops set \$p AUTO_REVOKE_PERMISSIONS_IF_UNUSED $revokeMode >/dev/null 2>&1; " +
+            "$wakePart$opsPart; cmd appops set \$p AUTO_REVOKE_PERMISSIONS_IF_UNUSED $revokeMode >/dev/null 2>&1; " +
             "${miuiPart}done; echo BATCH_OK=\$ok"
     }
 

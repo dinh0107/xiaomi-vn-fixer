@@ -51,6 +51,14 @@ class FixerLogicTest {
         val (code1, body1) = FixerLogic.parseShellOutput("SecurityException: Permission denial\n__RC:255\n")
         assertEquals(255, code1)
         assertTrue(FixerLogic.isSecurityDenial(body1))
+
+        assertTrue(FixerLogic.hasCompleteExitSentinel("__RC:0\n"))
+        assertTrue(FixerLogic.hasCompleteExitSentinel("ok\r\n\r\n__RC:0\r\n"))
+        assertTrue(FixerLogic.hasCompleteExitSentinel("err\n__RC:255\n"))
+        assertFalse(FixerLogic.hasCompleteExitSentinel("ok\n__RC:"))
+        assertFalse(FixerLogic.hasCompleteExitSentinel("ok\n__RC:0"))
+        assertFalse(FixerLogic.hasCompleteExitSentinel("inline__RC:0\n"))
+        assertFalse(FixerLogic.hasCompleteExitSentinel(""))
     }
 
     @Test
@@ -232,11 +240,16 @@ class FixerLogicTest {
         assertEquals(listOf("com.google.android.gms"), fcm)
         assertEquals(listOf("com.zing.zalo", "itelecom.vn.myitel"), apps)
 
-        // Batch keep-alive includes SCHEDULE_EXACT_ALARM and both MIUI vendor ops (10008, 10021).
+        // Batch keep-alive includes closed-app wake ops (unstop, app_hibernation, USE_FULL_SCREEN_INTENT) and all 4 MIUI ops.
         val kaCmd = FixerLogic.buildBatchKeepAliveCommand(listOf("com.zing.zalo"), allow = true, includeMiuiOps = true)
         assertTrue("SCHEDULE_EXACT_ALARM allow" in kaCmd)
+        assertTrue("USE_FULL_SCREEN_INTENT allow" in kaCmd)
+        assertTrue("cmd package unstop --user 0 \$p" in kaCmd)
+        assertTrue("cmd app_hibernation set-state \$p false" in kaCmd)
         assertTrue("10008 allow" in kaCmd)
+        assertTrue("10020 allow" in kaCmd)
         assertTrue("10021 allow" in kaCmd)
+        assertTrue("10053 allow" in kaCmd)
         assertTrue("RUN_ANY_IN_BACKGROUND" in FixerLogic.POWERKEEPER_RESTRICT_OPS)
 
         // Vietnamese keyboard detection supports Gboard, Laban Key, and SwiftKey without treating them as Chinese IMEs.
