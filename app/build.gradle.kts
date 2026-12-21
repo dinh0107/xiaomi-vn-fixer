@@ -12,8 +12,8 @@ android {
         applicationId = "dev.xiaomivnfixer.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "3.8.0"
+        versionCode = 24
+        versionName = "3.8.1"
         buildConfigField(
             "String",
             "DEFAULT_UPDATE_URL",

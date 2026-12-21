@@ -60,8 +60,15 @@ object AppUpdater {
     private val _installStatus = MutableStateFlow<String?>(null)
     val installStatus: StateFlow<String?> = _installStatus.asStateFlow()
 
+    private val _pendingConfirmIntent = MutableStateFlow<Intent?>(null)
+    val pendingConfirmIntent: StateFlow<Intent?> = _pendingConfirmIntent.asStateFlow()
+
     fun reportInstallStatus(message: String?) {
         _installStatus.value = message
+    }
+
+    fun reportPendingConfirmIntent(intent: Intent?) {
+        _pendingConfirmIntent.value = intent
     }
 
     fun isAutoUpdateEnabled(context: Context): Boolean =

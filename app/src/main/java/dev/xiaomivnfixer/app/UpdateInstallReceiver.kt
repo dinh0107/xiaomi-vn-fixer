@@ -22,6 +22,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 }
                 if (confirmIntent != null) {
                     confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // Hand off to foreground MainActivity first so Android 14/15 BAL & MIUI don't drop it.
+                    AppUpdater.reportPendingConfirmIntent(confirmIntent)
                     runCatching { context.startActivity(confirmIntent) }
                 }
             }

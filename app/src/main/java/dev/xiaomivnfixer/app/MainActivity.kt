@@ -356,47 +356,47 @@ private fun FixerScreen(resumeTick: Int) {
             val (viTargets, sysEnTargets) = FixerLogic.classifyLocaleTargets(allPkgs, userPkgs)
 
             progressValue = 0.12f
-            progressLabel = "Bước 2/5: Đặt hệ thống gốc English + Việt (chặn rơi về chữ Trung)..."
-            val sysLoc = LocalAdbManager.setSystemLocales(context, "en-US,vi-VN")
+            progressLabel = "Bước 2/5: Đặt chuỗi ngôn ngữ chuẩn vi-VN,en-GB,en-US..."
+            val sysLoc = LocalAdbManager.setSystemLocales(context, "vi-VN,en-GB,en-US")
 
             progressValue = 0.22f
-            progressLabel = "Bước 3/5: Ép Tiếng Việt app người dùng & Google (0/${viTargets.size})..."
+            progressLabel = "Bước 3/5: Áp dụng Việt → Anh cho toàn bộ app (0/${viTargets.size})..."
             val (viOk, viSec) = LocalAdbManager.applyBatchAppLocales(
                 packages = viTargets,
-                localeTag = "vi-VN"
+                localeTag = "vi-VN,en-GB,en-US"
             ) { done, total ->
-                progressValue = 0.22f + 0.35f * (done.toFloat() / total.coerceAtLeast(1))
-                progressLabel = "Bước 3/5: Ép Tiếng Việt app (${done}/${total})..."
+                progressValue = 0.22f + 0.62f * (done.toFloat() / total.coerceAtLeast(1))
+                progressLabel = "Bước 3/5: Áp dụng Việt → Anh (${done}/${total})..."
             }
 
-            progressValue = 0.58f
-            progressLabel = "Bước 4/5: Ép Tiếng Anh toàn bộ hệ thống Xiaomi (0/${sysEnTargets.size})..."
+            progressValue = 0.85f
+            progressLabel = "Bước 4/5: Khóa Tiếng Anh trình cài APK..."
             val (enOk, enSec) = LocalAdbManager.applyBatchAppLocales(
                 packages = sysEnTargets,
                 localeTag = "en-US"
             ) { done, total ->
-                progressValue = 0.58f + 0.32f * (done.toFloat() / total.coerceAtLeast(1))
-                progressLabel = "Bước 4/5: Xóa chữ Trung hệ thống (${done}/${total})..."
+                progressValue = 0.85f + 0.06f * (done.toFloat() / total.coerceAtLeast(1))
+                progressLabel = "Bước 4/5: Khóa English trình cài APK (${done}/${total})..."
             }
 
             progressValue = 0.92f
-            progressLabel = "Bước 5/5: Làm mới trình cài APK & ứng dụng hệ thống..."
+            progressLabel = "Bước 5/5: Làm mới Thư viện, Cài đặt & Màn hình chính..."
             LocalAdbManager.restartSafeUiApps(allPkgs)
             val gboardSet = LocalAdbManager.preferGboardIfInstalled(allPkgs)
             val secBlocked = viSec || enSec || FixerLogic.isSecurityDenial(sysLoc.output)
 
             progressValue = 1f
-            progressLabel = "Hoàn tất sạch chữ Trung 100%"
+            progressLabel = "Hoàn tất Việt hóa & sạch chữ Trung 100%"
             localeLog = buildString {
                 appendLine("Hệ thống: ${if (sysLoc.ok) sysLoc.output else "Bị chặn (${sysLoc.output})"}")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    appendLine("App Tiếng Việt: $viOk/${viTargets.size} • Gói hệ thống Xiaomi (English): $enOk/${sysEnTargets.size}")
+                    appendLine("Chuỗi Việt → Anh (vi-VN,en-GB,en-US): $viOk/${viTargets.size} gói • Trình cài APK (EN): $enOk/${sysEnTargets.size}")
                 }
                 if (gboardSet) appendLine("Bàn phím: Đã chọn Gboard (Tiếng Việt)")
                 if (secBlocked) {
                     appendLine("Lưu ý: bật 'USB debugging (Security settings)' rồi chạy lại nếu bị chặn.")
                 }
-                append("Mẹo: bấm thêm 'Ẩn app thuần Trung' bên dưới và nạp Theme HyperVN ở tab Theme VN để dịch nốt Cài đặt sang Tiếng Việt.")
+                append("Khởi động lại máy 1 lần nếu thanh trạng thái chưa cập nhật đủ.")
             }
             busy = false
             loadState()
@@ -478,6 +478,13 @@ private fun FixerScreen(resumeTick: Int) {
         val msg = installStatus ?: return@LaunchedEffect
         updateStatus = msg
         AppUpdater.reportInstallStatus(null)
+    }
+
+    val pendingConfirmIntent by AppUpdater.pendingConfirmIntent.collectAsState()
+    LaunchedEffect(pendingConfirmIntent) {
+        val confirm = pendingConfirmIntent ?: return@LaunchedEffect
+        AppUpdater.reportPendingConfirmIntent(null)
+        runCatching { context.startActivity(confirm) }
     }
 
     LaunchedEffect(resumeTick) {
@@ -637,7 +644,7 @@ private fun FixerScreen(resumeTick: Int) {
                     }
                 }
 
-                if (updateInfo == null && updateStatus != null) {
+                if (updateStatus != null) {
                     item(key = "update_status") {
                         InlineMessageRow(updateStatus!!) { updateStatus = null }
                     }

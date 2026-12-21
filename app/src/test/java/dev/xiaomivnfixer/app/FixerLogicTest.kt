@@ -164,19 +164,21 @@ class FixerLogicTest {
             "com.sohu.inputmethod.sogou.xiaomi"
         )
         val user = setOf("com.zing.zalo", "com.vnid", "com.sohu.inputmethod.sogou.xiaomi")
-        val (vi, en) = FixerLogic.classifyLocaleTargets(all, user)
-        assertEquals(listOf("com.android.vending", "com.google.android.apps.photos", "com.vnid", "com.zing.zalo"), vi)
-        assertTrue("com.miui.packageinstaller" in en)
-        assertTrue("com.miui.cloudservice" in en)
-        assertTrue("com.xiaomi.account" in en)
-        assertTrue("com.android.systemui" in en)
-        assertTrue("com.sohu.inputmethod.sogou.xiaomi" in en)
+        val (viChain, enOnly) = FixerLogic.classifyLocaleTargets(all, user)
+        assertEquals(listOf("com.miui.packageinstaller"), enOnly)
+        assertTrue("com.zing.zalo" in viChain)
+        assertTrue("com.vnid" in viChain)
+        assertTrue("com.android.vending" in viChain)
+        assertTrue("com.miui.cloudservice" in viChain)
+        assertTrue("com.android.systemui" in viChain)
+        assertTrue(FixerLogic.isValidAppLocale("vi-VN,en-GB,en-US"))
+        assertTrue(FixerLogic.isValidSystemLocales("vi-VN,en-GB,en-US"))
 
-        // China IMEs are only included in safe bloat when Gboard is present.
+        // China IMEs are only included in safe bloat when Gboard or Laban Key is present.
         assertEquals(listOf("com.miui.personalassistant"), FixerLogic.resolveSafeChinaBloat(all))
         assertEquals(
             listOf("com.miui.personalassistant", "com.sohu.inputmethod.sogou.xiaomi"),
-            FixerLogic.resolveSafeChinaBloat(all + "com.google.android.inputmethod.latin")
+            FixerLogic.resolveSafeChinaBloat(all + "com.vng.inputmethod.labankey")
         )
         assertFalse("com.miui.powerkeeper" in FixerLogic.SAFE_CHINA_ONLY_PACKAGES)
         assertFalse("com.miui.packageinstaller" in FixerLogic.SAFE_CHINA_ONLY_PACKAGES)

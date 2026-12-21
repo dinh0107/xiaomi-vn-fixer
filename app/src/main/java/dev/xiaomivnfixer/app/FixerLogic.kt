@@ -5,8 +5,12 @@ object FixerLogic {
     private val PAIRING_CODE_REGEX = Regex("^\\d{6}$")
     const val EXIT_MARKER = "__RC:"
 
-    val ALLOWED_APP_LOCALES: Set<String> = setOf("vi-VN", "en-US", "empty")
-    val ALLOWED_SYSTEM_LOCALES: Set<String> = setOf("en-US,vi-VN", "vi-VN,en-US", "vi-VN", "en-US")
+    val ALLOWED_APP_LOCALES: Set<String> = setOf("vi-VN,en-GB,en-US", "vi-VN,en-US", "vi-VN", "en-US", "empty")
+    val ALLOWED_SYSTEM_LOCALES: Set<String> = setOf("vi-VN,en-GB,en-US", "en-US,vi-VN", "vi-VN,en-US", "vi-VN", "en-US")
+
+    // Verified on HyperOS 4: packageinstaller lacks vi and falls back cleanly under en-US;
+    // other Xiaomi apps either ship native `vi` (Gallery/Notes/Clock/Weather/etc.) or fall back via `en-GB,en-US`.
+    val EN_ONLY_FALLBACK_PACKAGES: Set<String> = setOf("com.miui.packageinstaller")
 
     private val CHINA_VENDOR_PREFIXES: List<String> = listOf(
         "com.miui.",
@@ -260,33 +264,34 @@ object FixerLogic {
     }
 
     /**
-     * Dynamically splits EVERY installed package into:
-     * - `first` (`vi-VN`): all user-installed apps + all Google apps (excluding Xiaomi/China vendor packages)
-     * - `second` (`en-US`): all remaining Xiaomi/MIUI/HyperOS/system packages so none fall back to Chinese.
+     * Splits EVERY installed package into:
+     * - `first` (`vi-VN,en-GB,en-US`): all user/Google/Xiaomi apps so any app with `values-vi` (including
+     *   HyperOS Gallery, Notes, Clock, Weather, File Manager, Contacts, Permissions) shows Vietnamese while
+     *   apps without `values-vi` fall back to `en-GB`/`en-US` instead of Chinese.
+     * - `second` (`en-US`): packageinstaller pinned strictly to English.
      */
     fun classifyLocaleTargets(
         allInstalled: Set<String>,
         userInstalled: Set<String>
     ): Pair<List<String>, List<String>> {
-        val viTargets = LinkedHashSet<String>()
-        val enTargets = LinkedHashSet<String>()
+        val viChainTargets = LinkedHashSet<String>()
+        val enOnlyTargets = LinkedHashSet<String>()
         for (pkg in allInstalled) {
             if (!isValidPackage(pkg)) continue
-            val isChinaVendor = CHINA_VENDOR_PREFIXES.any { pkg.startsWith(it) } ||
-                pkg in MIUI_ENGLISH_FALLBACK_PACKAGES
-            val isGoogle = pkg.startsWith("com.google.") || pkg in GOOGLE_LOCALE_PACKAGES
-            if ((pkg in userInstalled || isGoogle) && !isChinaVendor) {
-                viTargets.add(pkg)
+            if (pkg in EN_ONLY_FALLBACK_PACKAGES && pkg !in userInstalled) {
+                enOnlyTargets.add(pkg)
             } else {
-                enTargets.add(pkg)
+                viChainTargets.add(pkg)
             }
         }
-        return viTargets.sorted() to enTargets.sorted()
+        return viChainTargets.sorted() to enOnlyTargets.sorted()
     }
 
     fun resolveSafeChinaBloat(allInstalled: Set<String>): List<String> {
         val out = SAFE_CHINA_ONLY_PACKAGES.filter { it in allInstalled }.toMutableList()
-        if ("com.google.android.inputmethod.latin" in allInstalled) {
+        val hasVnKeyboard = "com.google.android.inputmethod.latin" in allInstalled ||
+            "com.vng.inputmethod.labankey" in allInstalled
+        if (hasVnKeyboard) {
             out.addAll(CHINA_IME_PACKAGES.filter { it in allInstalled })
         }
         return out
