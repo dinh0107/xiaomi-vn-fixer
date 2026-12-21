@@ -1,0 +1,1 @@
+Chuyển nguồn cập nhật mặc định sang GitHub Releases (dinh0107/xiaomi-vn-fixer) để tự động cập nhật mọi nơi kể cả trên 4G khi tắt máy Mac, đồng thời tăng timeout tải ổn định hơn.

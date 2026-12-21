@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- White notification bell -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,28c-1.9,0 -3.5,1.4 -3.8,3.2C42.1,33 36,40.3 36,49v11.5l-4.2,5.3c-0.9,1.2 -0.1,2.9 1.4,2.9h41.6c1.5,0 2.3,-1.7 1.4,-2.9L72,60.5V49c0,-8.7 -6.1,-16 -14.2,-17.8C57.5,29.4 55.9,28 54,28z" />
+
+    <!-- Bell clapper -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48,71.5c0.8,3.2 3.2,5.5 6,5.5s5.2,-2.3 6,-5.5H48z" />
+
+    <!-- Red 5-point Vietnam star inside the bell -->
+    <path
+        android:fillColor="#FFD32F2F"
+        android:pathData="M54,41.5L56.8,48.1L64,48.7L58.5,53.4L60.2,60.4L54,56.6L47.8,60.4L49.5,53.4L44,48.7L51.2,48.1Z" />
+
+    <!-- Instant-notification green dot badge (top-right) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M71,36m-7.5,0a7.5,7.5 0,1 1,15 0a7.5,7.5 0,1 1,-15 0" />
+    <path
+        android:fillColor="#FF00C853"
+        android:pathData="M71,36m-5.2,0a5.2,5.2 0,1 1,10.4 0a5.2,5.2 0,1 1,-10.4 0" />
+</vector>
