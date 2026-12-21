@@ -194,4 +194,61 @@ class FixerLogicTest {
         assertEquals("31 KB", ThemeCatalog.formatSize(31 * 1024L))
         assertEquals("2.5 MB", ThemeCatalog.formatSize((2.5 * 1024 * 1024).toLong()))
     }
+
+    @Test
+    fun generalizedNotificationCloudPickerAndImeLogic() {
+        // Exact token merge keeps OEM tokens and does not collide gm vs gms.
+        val mergedAlarm = FixerLogic.mergeCommaTokens(
+            existingRaw = "com.android.providers.calendar, myapplication, com.google.android.gms",
+            add = listOf("com.google.android.gm", "com.zing.zalo", "bad;cmd"),
+            remove = listOf("com.zing.zalo")
+        )
+        assertEquals("com.android.providers.calendar,myapplication,com.google.android.gms,com.google.android.gm", mergedAlarm)
+
+        // Cloud Media Provider merge keeps Mi Gallery (when installed) + adds Google Photos.
+        val mergedCloud = FixerLogic.mergeCloudProviders(
+            existingRaw = "com.miui.gallery",
+            installedPackages = setOf("com.miui.gallery", "com.google.android.apps.photos")
+        )
+        assertEquals("com.miui.gallery,com.google.android.apps.photos", mergedCloud)
+        assertTrue(FixerLogic.isGooglePhotosCloudAllowed(mergedCloud))
+        assertFalse(FixerLogic.isGooglePhotosCloudAllowed("com.miui.gallery"))
+
+        // Non-Xiaomi / AOSP phone without Mi Gallery still unlocks Google Photos cleanly.
+        val aospCloud = FixerLogic.mergeCloudProviders(
+            existingRaw = "null",
+            installedPackages = setOf("com.google.android.apps.photos")
+        )
+        assertEquals("com.google.android.apps.photos", aospCloud)
+
+        // Extra user-protected apps are preserved while China bloat is excluded.
+        val installed = setOf(
+            "com.google.android.gms",
+            "com.zing.zalo",
+            "itelecom.vn.myitel",
+            "com.miui.newhome"
+        )
+        val (fcm, apps) = FixerLogic.resolveTargets(installed, extraProtected = setOf("itelecom.vn.myitel", "com.miui.newhome"))
+        assertEquals(listOf("com.google.android.gms"), fcm)
+        assertEquals(listOf("com.zing.zalo", "itelecom.vn.myitel"), apps)
+
+        // Batch keep-alive includes SCHEDULE_EXACT_ALARM and both MIUI vendor ops (10008, 10021).
+        val kaCmd = FixerLogic.buildBatchKeepAliveCommand(listOf("com.zing.zalo"), allow = true, includeMiuiOps = true)
+        assertTrue("SCHEDULE_EXACT_ALARM allow" in kaCmd)
+        assertTrue("10008 allow" in kaCmd)
+        assertTrue("10021 allow" in kaCmd)
+        assertTrue("RUN_ANY_IN_BACKGROUND" in FixerLogic.POWERKEEPER_RESTRICT_OPS)
+
+        // Vietnamese keyboard detection supports Gboard, Laban Key, and SwiftKey without treating them as Chinese IMEs.
+        assertTrue(FixerLogic.isChinaIme("com.sohu.inputmethod.sogou.xiaomi/.SogouIME"))
+        assertFalse(FixerLogic.isChinaIme("com.vng.inputmethod.labankey/.LatinIME"))
+        assertEquals(
+            "com.vng.inputmethod.labankey",
+            FixerLogic.pickPreferredVietnameseIme(setOf("com.vng.inputmethod.labankey"))?.first
+        )
+        assertEquals(
+            listOf("com.sohu.inputmethod.sogou.xiaomi"),
+            FixerLogic.resolveSafeChinaBloat(setOf("com.sohu.inputmethod.sogou.xiaomi", "com.touchtype.swiftkey"))
+        )
+    }
 }

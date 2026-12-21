@@ -407,16 +407,23 @@ object LocalAdbManager {
     suspend fun getStatusSummary(): Map<String, String> {
         val script = listOf(
             "echo manufacturer=\$(getprop ro.product.manufacturer)",
+            "echo brand=\$(getprop ro.product.brand)",
             "echo model=\$(getprop ro.product.marketname)",
             "echo fallback_model=\$(getprop ro.product.model)",
+            "echo hyperos=\$(getprop ro.mi.os.version.name)",
             "echo miui=\$(getprop ro.miui.ui.version.name)",
             "echo sdk=\$(getprop ro.build.version.sdk)",
             "echo locales=\$(settings get system system_locales)",
             "echo persist_locale=\$(getprop persist.sys.locale)",
             "echo freezer=\$(settings get global cached_apps_freezer)",
-            "echo phantom=\$(settings get global settings_enable_monitor_phantom_procs)",
+            "echo doze_deep=\$(dumpsys deviceidle enabled deep 2>/dev/null | head -n 1)",
+            "echo doze_light=\$(dumpsys deviceidle enabled light 2>/dev/null | head -n 1)",
+            "echo sleep_net=\$(settings get system cloud_sleepmode_networkpolicy_enabled 2>/dev/null)",
+            "echo smart_intercept=\$(settings get system perf_power_intercept_enable 2>/dev/null)",
             "echo millet=\$(settings get system MILLET_NO_RESTRICT_APP)",
-            "echo pk_write=\$(cmd appops get com.miui.powerkeeper WRITE_SETTINGS 2>/dev/null | head -n 1)"
+            "echo pk_write=\$(cmd appops get com.miui.powerkeeper WRITE_SETTINGS 2>/dev/null | head -n 1)",
+            "echo cloud_providers=\$(device_config get mediaprovider allowed_cloud_providers 2>/dev/null | head -n 1)",
+            "echo fcm_connected=\$(dumpsys activity service com.google.android.gms/.gcm.GcmService 2>/dev/null | grep -m1 'Is client connected:' | awk '{print \$NF}')"
         ).joinToString("; ")
         val map = FixerLogic.parseKeyValues(shell(script).output).toMutableMap()
         if (map["model"].isNullOrBlank()) {
@@ -443,12 +450,70 @@ object LocalAdbManager {
         }
     }
 
+    suspend fun updatePowerAlarmWhitelist(
+        add: Iterable<String> = emptyList(),
+        remove: Iterable<String> = emptyList()
+    ): ShellResult {
+        val existing = shell("settings get system power_alarm_white_list").output
+        val merged = FixerLogic.mergeCommaTokens(existing, add = add, remove = remove)
+        return if (merged.isEmpty()) {
+            ShellResult(0, "SKIP")
+        } else {
+            shell("settings put system power_alarm_white_list '$merged'")
+        }
+    }
+
     suspend fun setPowerKeeperRestricted(restrict: Boolean): ShellResult {
+        val hasPk = shell("pm path com.miui.powerkeeper >/dev/null 2>&1").exitCode == 0
+        if (!hasPk) return ShellResult(0, "SKIP")
         val mode = if (restrict) "deny" else "allow"
         val cmd = FixerLogic.POWERKEEPER_RESTRICT_OPS.joinToString("; ") { op ->
             "cmd appops set com.miui.powerkeeper $op $mode"
         }
         return shell(cmd)
+    }
+
+    /**
+     * Unlocks Google Photos as a Cloud Media Provider in Android 13+ Photo Picker across Xiaomi China ROMs
+     * using sticky `device_config override` (falling back to `put` on older Android 13/14 builds).
+     */
+    suspend fun enableGooglePhotosCloudPicker(installedPackages: Set<String>): ShellResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return ShellResult(1, "Cần Android 13 trở lên để dùng trình chọn ảnh đám mây.")
+        }
+        if (FixerLogic.GOOGLE_PHOTOS_PACKAGE !in installedPackages) {
+            return ShellResult(1, "Chưa cài Google Photos — hãy cài Google Photos từ CH Play trước.")
+        }
+        val existing = shell("device_config get mediaprovider allowed_cloud_providers 2>/dev/null").output
+        val merged = FixerLogic.mergeCloudProviders(existing, installedPackages)
+        // Use sticky override first because HyperOS resets plain `device_config put` within ~100ms.
+        val applyRes = shell(
+            "device_config override mediaprovider allowed_cloud_providers '$merged' 2>/dev/null " +
+                "|| device_config put mediaprovider allowed_cloud_providers '$merged'"
+        )
+        val verified = shell("device_config get mediaprovider allowed_cloud_providers 2>/dev/null").output
+        // Ensure Google Photos itself can sync & download smoothly in background.
+        applyAppKeepAlive(FixerLogic.GOOGLE_PHOTOS_PACKAGE, allow = true, tryMiuiOps = true)
+        updateMilletNoRestrict(add = listOf(FixerLogic.GOOGLE_PHOTOS_PACKAGE))
+        return if (FixerLogic.isGooglePhotosCloudAllowed(verified)) {
+            ShellResult(0, verified)
+        } else {
+            ShellResult(if (applyRes.ok) 1 else applyRes.exitCode, applyRes.output.ifEmpty { "ROM từ chối ghi cấu hình Cloud Picker." })
+        }
+    }
+
+    /** Sends standard GMS heartbeat broadcasts to reconnect dropped FCM tunnels and checks live status. */
+    suspend fun wakeAndCheckFcm(): Boolean {
+        shell(
+            "am broadcast -a com.google.android.intent.action.GTALK_HEARTBEAT >/dev/null 2>&1; " +
+                "am broadcast -a com.google.android.intent.action.MCS_HEARTBEAT >/dev/null 2>&1; " +
+                "am broadcast -a com.google.android.gms.gcm.ACTION_CHECK_QUEUE -p com.google.android.gms >/dev/null 2>&1"
+        )
+        kotlinx.coroutines.delay(1500L)
+        val status = shell(
+            "dumpsys activity service com.google.android.gms/.gcm.GcmService 2>/dev/null | grep -m1 'Is client connected:' | awk '{print \$NF}'"
+        ).output.trim()
+        return status.equals("true", ignoreCase = true)
     }
 
     suspend fun listPackages(thirdPartyOnly: Boolean): Set<String> {
@@ -513,20 +578,29 @@ object LocalAdbManager {
     suspend fun applySystemKeepAlive(enable: Boolean): Pair<Boolean, Boolean> {
         val cmds = if (enable) {
             listOf(
-                "settings put global cached_apps_freezer disabled",
+                "dumpsys deviceidle disable deep",
+                "dumpsys deviceidle disable light",
+                "settings put system perf_power_intercept_enable false",
+                "settings put system perf_power_freeze_enable false",
+                "settings put system cloud_sleepmode_networkpolicy_enabled off",
+                "settings put system cloud_memFreeze_control 0",
                 "device_config set_sync_disabled_for_tests persistent",
                 "device_config put activity_manager max_phantom_processes 2147483647",
+                "settings put global cached_apps_freezer disabled",
                 "settings put global settings_enable_monitor_phantom_procs false",
-                "settings put secure qs_media_resumption 0",
-                "dumpsys deviceidle disable deep"
+                "settings put secure qs_media_resumption 0"
             )
         } else {
             listOf(
-                "settings put global cached_apps_freezer default",
+                "dumpsys deviceidle enable",
+                "settings delete system perf_power_intercept_enable",
+                "settings delete system perf_power_freeze_enable",
+                "settings put system cloud_sleepmode_networkpolicy_enabled on",
+                "settings put system cloud_memFreeze_control 1",
                 "device_config set_sync_disabled_for_tests none",
+                "settings put global cached_apps_freezer default",
                 "settings put global settings_enable_monitor_phantom_procs true",
-                "settings put secure qs_media_resumption 1",
-                "dumpsys deviceidle enable"
+                "settings put secure qs_media_resumption 1"
             )
         }
         var okCount = 0
@@ -536,7 +610,7 @@ object LocalAdbManager {
             if (r.ok) okCount++
             if (FixerLogic.isSecurityDenial(r.output)) secDenied = true
         }
-        return (okCount > 0 && !secDenied) to secDenied
+        return (okCount > 0) to secDenied
     }
 
     suspend fun applyBatchAppLocales(
@@ -645,13 +719,24 @@ object LocalAdbManager {
         return FixerLogic.parseBatchOkCount(r.output) to FixerLogic.isSecurityDenial(r.output)
     }
 
-    suspend fun preferGboardIfInstalled(installed: Set<String>): Boolean {
-        if ("com.google.android.inputmethod.latin" !in installed) return false
-        val r = shell(
-            "ime enable com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME >/dev/null 2>&1; " +
-                "ime set com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME >/dev/null 2>&1"
-        )
-        return r.exitCode == 0
+    /**
+     * Switches to a Vietnamese keyboard (Gboard / Laban Key / SwiftKey) only if the current
+     * default IME is a preinstalled Chinese keyboard or unset, preserving the user's own choice.
+     */
+    suspend fun preferVietnameseKeyboardIfNeeded(installed: Set<String>): String? {
+        val currentIme = shell("settings get secure default_input_method 2>/dev/null").output.trim()
+        if (currentIme.isNotEmpty() && !currentIme.equals("null", ignoreCase = true) && !FixerLogic.isChinaIme(currentIme)) {
+            return null
+        }
+        val (pkg, imeComponent) = FixerLogic.pickPreferredVietnameseIme(installed) ?: return null
+        val r = shell("ime enable $imeComponent >/dev/null 2>&1; ime set $imeComponent >/dev/null 2>&1")
+        if (r.exitCode != 0) return null
+        return when (pkg) {
+            "com.google.android.inputmethod.latin" -> "Gboard"
+            "com.vng.inputmethod.labankey" -> "Laban Key"
+            "com.touchtype.swiftkey" -> "SwiftKey"
+            else -> pkg
+        }
     }
 
     suspend fun disableDevOptions(): ShellResult {

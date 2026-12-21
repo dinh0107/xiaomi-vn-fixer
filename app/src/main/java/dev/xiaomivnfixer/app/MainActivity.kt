@@ -382,7 +382,7 @@ private fun FixerScreen(resumeTick: Int) {
             progressValue = 0.92f
             progressLabel = "Bước 5/5: Làm mới Thư viện, Cài đặt & Màn hình chính..."
             LocalAdbManager.restartSafeUiApps(allPkgs)
-            val gboardSet = LocalAdbManager.preferGboardIfInstalled(allPkgs)
+            val vnImeName = LocalAdbManager.preferVietnameseKeyboardIfNeeded(allPkgs)
             val secBlocked = viSec || enSec || FixerLogic.isSecurityDenial(sysLoc.output)
 
             progressValue = 1f
@@ -392,7 +392,7 @@ private fun FixerScreen(resumeTick: Int) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     appendLine("Chuỗi Việt → Anh (vi-VN,en-GB,en-US): $viOk/${viTargets.size} gói • Trình cài APK (EN): $enOk/${sysEnTargets.size}")
                 }
-                if (gboardSet) appendLine("Bàn phím: Đã chọn Gboard (Tiếng Việt)")
+                if (vnImeName != null) appendLine("Bàn phím: Đã chuyển sang $vnImeName (Tiếng Việt)")
                 if (secBlocked) {
                     appendLine("Lưu ý: bật 'USB debugging (Security settings)' rồi chạy lại nếu bị chặn.")
                 }
@@ -403,10 +403,47 @@ private fun FixerScreen(resumeTick: Int) {
         }
     }
 
-    val isXiaomi = statusMap["miui"].orEmpty().isNotEmpty() ||
-        statusMap["manufacturer"].orEmpty().lowercase().let {
-            "xiaomi" in it || "redmi" in it || "poco" in it
+    val isXiaomi = statusMap["hyperos"].orEmpty().isNotEmpty() ||
+        statusMap["miui"].orEmpty().isNotEmpty() ||
+        listOf(
+            statusMap["manufacturer"].orEmpty(),
+            statusMap["brand"].orEmpty(),
+            Build.MANUFACTURER.orEmpty(),
+            Build.BRAND.orEmpty()
+        ).any { v ->
+            val lower = v.lowercase()
+            "xiaomi" in lower || "redmi" in lower || "poco" in lower
         }
+
+    fun runGooglePhotosCloudFix() {
+        if (!isConnected) {
+            if (!isDeveloperOptionsEnabled(context)) openDevSettingsSmart()
+            else connectionLog = "Hãy ghép nối mã 6 số hoặc bấm 'Kết nối ngay' ở trên trước."
+            return
+        }
+        scope.launch {
+            busy = true
+            progressValue = 0.25f
+            progressLabel = "Đang mở khóa Google Photos trong trình chọn ảnh..."
+            val allPkgs = LocalAdbManager.listPackages(false)
+            progressValue = 0.65f
+            val res = LocalAdbManager.enableGooglePhotosCloudPicker(allPkgs)
+            progressValue = 1f
+            progressLabel = if (res.ok) "Đã mở khóa ảnh Google Photos" else "Không thể mở khóa Google Photos"
+            localeLog = if (res.ok) {
+                val opened = openCloudMediaSettings(context)
+                if (opened) {
+                    "Đã mở khóa Google Photos (${res.output}). Hãy bấm chọn 'Google Photos' trên màn hình vừa mở."
+                } else {
+                    "Đã mở khóa Google Photos (${res.output}). Vào Cài đặt → Ứng dụng nghe nhìn trên đám mây để chọn Google Photos."
+                }
+            } else {
+                res.output
+            }
+            busy = false
+            loadState()
+        }
+    }
 
     fun runNotificationFix() {
         if (!isConnected) {
@@ -418,22 +455,27 @@ private fun FixerScreen(resumeTick: Int) {
             busy = true
             notifyLog = null
             progressValue = 0.08f
-            progressLabel = "Bước 1/4: Tắt Freezer & Deep Doze..."
+            progressLabel = "Bước 1/5: Tắt Doze, SmartPower & cắt mạng khi ngủ..."
             val allPkgs = LocalAdbManager.listPackages(false)
-            val (fcmTargets, priorityTargets) = FixerLogic.resolveTargets(allPkgs)
+            val userPkgs = LocalAdbManager.listPackages(true)
+            val customProtected = (milletSet + dozeSet) intersect userPkgs
+            val (fcmTargets, priorityTargets) = FixerLogic.resolveTargets(allPkgs, customProtected)
             val kaAll = fcmTargets + priorityTargets
 
             var secBlocked = false
             val (sysOk, sysSec) = LocalAdbManager.applySystemKeepAlive(true)
             if (sysSec) secBlocked = true
 
-            progressValue = 0.28f
-            progressLabel = "Bước 2/4: Ghi ${kaAll.size} gói vào MILLET..."
+            progressValue = 0.26f
+            progressLabel = "Bước 2/5: Ghi ${kaAll.size} gói vào MILLET & báo thức..."
             val milletRes = LocalAdbManager.updateMilletNoRestrict(add = kaAll)
-            if (FixerLogic.isSecurityDenial(milletRes.output)) secBlocked = true
+            val alarmRes = LocalAdbManager.updatePowerAlarmWhitelist(add = kaAll)
+            if (FixerLogic.isSecurityDenial(milletRes.output) || FixerLogic.isSecurityDenial(alarmRes.output)) {
+                secBlocked = true
+            }
 
-            progressValue = 0.45f
-            progressLabel = "Bước 3/4: Khóa PowerKeeper ghi đè..."
+            progressValue = 0.42f
+            progressLabel = "Bước 3/5: Khóa PowerKeeper ghi đè..."
             val pkRes = if (isXiaomi) {
                 LocalAdbManager.setPowerKeeperRestricted(true)
             } else {
@@ -441,32 +483,39 @@ private fun FixerScreen(resumeTick: Int) {
             }
             if (FixerLogic.isSecurityDenial(pkRes.output)) secBlocked = true
 
-            progressValue = 0.55f
-            progressLabel = "Bước 4/4: Miễn Doze & quyền nền (0/${kaAll.size})..."
+            progressValue = 0.52f
+            progressLabel = "Bước 4/5: Miễn Doze, Tự khởi chạy & gọi nền (0/${kaAll.size})..."
             val (kaOk, kaSec, miuiBlocked) = LocalAdbManager.applyBatchAppKeepAlive(
                 packages = kaAll,
                 allow = true,
                 tryMiuiOps = isXiaomi
             ) { done, total ->
-                progressValue = 0.55f + 0.40f * (done.toFloat() / total.coerceAtLeast(1))
-                progressLabel = "Bước 4/4: Miễn Doze ($done/$total)..."
+                progressValue = 0.52f + 0.36f * (done.toFloat() / total.coerceAtLeast(1))
+                progressLabel = "Bước 4/5: Miễn Doze & quyền nền ($done/$total)..."
             }
             if (kaSec) secBlocked = true
+
+            progressValue = 0.92f
+            progressLabel = "Bước 5/5: Đánh thức & kiểm tra kết nối Google Push (FCM)..."
+            val fcmConnected = LocalAdbManager.wakeAndCheckFcm()
 
             progressValue = 1f
             progressLabel = "Hoàn tất Fix thông báo 100%"
             notifyLog = buildString {
-                appendLine("Hệ thống: ${if (sysOk) "OK" else "Một phần bị hạn chế"} • MILLET: ${if (milletRes.ok) "${kaAll.size} gói" else milletRes.output}")
+                appendLine("Hệ thống: ${if (sysOk) "OK (Doze/SmartPower)" else "Một phần bị hạn chế"} • MILLET: ${if (milletRes.ok) "${kaAll.size} gói" else milletRes.output}")
                 if (isXiaomi) {
                     appendLine("PowerKeeper: ${if (pkRes.ok) "Đã khóa ghi đè" else pkRes.output} • Miễn Doze: $kaOk/${kaAll.size}")
+                } else {
+                    appendLine("Miễn Doze & quyền nền: $kaOk/${kaAll.size} ứng dụng")
                 }
+                appendLine("Google Push (FCM): ${if (fcmConnected) "Đang kết nối (Connected ✓)" else "Chưa kết nối — kiểm tra mạng hoặc mở *#*#426#*#*"}")
                 if (secBlocked) {
-                    appendLine("Lưu ý: bật 'USB debugging (Security settings)' rồi chạy lại.")
+                    appendLine("Lưu ý: một vài cờ global cần bật 'USB debugging (Security settings)' nếu muốn tắt thêm Freezer.")
                 }
                 if (miuiBlocked) {
                     appendLine("Bật thêm Tự khởi chạy & Không hạn chế pin cho Zalo/Messenger bên dưới.")
                 }
-                append("Mở 'Kiểm tra FCM' để xác nhận Google Push báo Connected.")
+                append("Mẹo: khóa Zalo/Messenger trong màn hình Đa nhiệm để tránh vuốt tay đóng nền.")
             }
             busy = false
             loadState()
@@ -738,7 +787,7 @@ private fun FixerScreen(resumeTick: Int) {
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "Hệ thống + toàn bộ app Xiaomi → Tiếng Anh • App cài thêm + Google → Tiếng Việt",
+                                            text = "Ưu tiên Tiếng Việt (Thư viện, Ghi chú, Thời tiết, app cài thêm) • Phần chưa có Việt → Tiếng Anh, sạch chữ Trung",
                                             fontSize = 12.5.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             lineHeight = 17.sp
@@ -822,8 +871,26 @@ private fun FixerScreen(resumeTick: Int) {
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            if (isConnected) {
-                                HyperGroup {
+                            val gPhotosUnlocked = FixerLogic.isGooglePhotosCloudAllowed(
+                                statusMap["cloud_providers"].orEmpty()
+                            )
+                            HyperGroup {
+                                HyperIconRow(
+                                    icon = Icons.Rounded.Share,
+                                    iconColor = if (gPhotosUnlocked) HyperColors.Green else HyperColors.Blue,
+                                    title = "Mở lấy ảnh Google Photos",
+                                    subtitle = "Mở khóa đám mây Google Photos trong trình chọn ảnh ROM nội địa",
+                                    valueText = when {
+                                        !isConnected -> null
+                                        gPhotosUnlocked -> "Đã mở"
+                                        else -> "Đang khóa"
+                                    },
+                                    valueColor = if (gPhotosUnlocked) greenText else amberText,
+                                    enabled = !busy,
+                                    onClick = { runGooglePhotosCloudFix() }
+                                )
+                                if (isConnected) {
+                                    HyperDivider()
                                     HyperIconRow(
                                         icon = Icons.Rounded.Refresh,
                                         iconColor = HyperColors.Teal,
@@ -888,8 +955,8 @@ private fun FixerScreen(resumeTick: Int) {
                                                 onClick = {
                                                     scope.launch {
                                                         busy = true
-                                                        val r = LocalAdbManager.setAppLocale(app.packageName, "vi-VN")
-                                                        localeLog = "${app.label}: ${if (r.ok) "Đã ép Tiếng Việt" else "Lỗi (${r.output})"}"
+                                                        val r = LocalAdbManager.setAppLocale(app.packageName, "vi-VN,en-GB,en-US")
+                                                        localeLog = "${app.label}: ${if (r.ok) "Đã ép Tiếng Việt → Anh" else "Lỗi (${r.output})"}"
                                                         busy = false
                                                     }
                                                 }
@@ -941,7 +1008,10 @@ private fun FixerScreen(resumeTick: Int) {
                     val gmsInMillet = "com.google.android.gms" in milletSet
                     val gmsInDoze = "com.google.android.gms" in dozeSet
                     val pkBlocked = statusMap["pk_write"].orEmpty().contains("deny", ignoreCase = true)
-                    val freezerOff = statusMap["freezer"].orEmpty() == "disabled"
+                    val fcmConnected = statusMap["fcm_connected"].orEmpty().equals("true", ignoreCase = true)
+                    val sleepOptOff = (statusMap["doze_deep"].orEmpty() == "0" && statusMap["doze_light"].orEmpty() == "0") ||
+                        statusMap["freezer"].orEmpty() == "disabled" ||
+                        statusMap["smart_intercept"].orEmpty().equals("false", ignoreCase = true)
 
                     // Primary Fix Thông Báo Action Card
                     item(key = "notify_primary_card") {
@@ -962,12 +1032,12 @@ private fun FixerScreen(resumeTick: Int) {
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Fix thông báo chuyên sâu HyperOS",
+                                            text = "Fix thông báo chuyên sâu MIUI / HyperOS",
                                             fontSize = 15.5.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "Bảo vệ MILLET, khóa PowerKeeper tự reset, tắt Freezer & Deep Doze",
+                                            text = "Bảo vệ MILLET & báo thức, tắt Doze/SmartPower/cắt mạng khi ngủ, mở Tự khởi chạy và đánh thức FCM",
                                             fontSize = 12.5.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             lineHeight = 17.sp
@@ -999,8 +1069,35 @@ private fun FixerScreen(resumeTick: Int) {
                     if (isConnected) {
                         item(key = "notify_status_group") {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                GroupTitle("Trạng thái bảo vệ HyperOS", "${milletSet.size} gói MILLET")
+                                GroupTitle("Trạng thái bảo vệ hệ thống", "${milletSet.size} gói MILLET")
                                 HyperGroup {
+                                    HyperIconRow(
+                                        icon = Icons.Rounded.Notifications,
+                                        iconColor = if (fcmConnected && gmsInDoze) HyperColors.Green else HyperColors.Amber,
+                                        title = "Google Push (FCM)",
+                                        subtitle = if (fcmConnected) "Kết nối đẩy thời gian thực đang hoạt động" else "Bấm để đánh thức lại kết nối FCM",
+                                        valueText = if (fcmConnected) "Đang kết nối" else "Mất kết nối",
+                                        valueColor = if (fcmConnected) greenText else amberText,
+                                        enabled = !busy,
+                                        onClick = {
+                                            if (fcmConnected) {
+                                                openFcmDiagnostics(context)
+                                            } else {
+                                                scope.launch {
+                                                    busy = true
+                                                    val ok = LocalAdbManager.wakeAndCheckFcm()
+                                                    notifyLog = if (ok) {
+                                                        "Đã đánh thức Google Push (FCM): Connected ✓"
+                                                    } else {
+                                                        "FCM chưa kết nối — hãy bấm 'Fix thông báo ngay' hoặc kiểm tra Wi-Fi/4G."
+                                                    }
+                                                    busy = false
+                                                    loadState()
+                                                }
+                                            }
+                                        }
+                                    )
+                                    HyperDivider()
                                     HyperIconRow(
                                         icon = Icons.Rounded.CheckCircle,
                                         iconColor = if (gmsInMillet) HyperColors.Green else HyperColors.Amber,
@@ -1009,31 +1106,24 @@ private fun FixerScreen(resumeTick: Int) {
                                         valueColor = if (gmsInMillet) greenText else amberText,
                                         onClick = { runNotificationFix() }
                                     )
-                                    HyperDivider()
-                                    HyperIconRow(
-                                        icon = Icons.Rounded.Lock,
-                                        iconColor = if (pkBlocked) HyperColors.Green else HyperColors.Amber,
-                                        title = "Khóa PowerKeeper ghi đè",
-                                        valueText = if (pkBlocked) "Đã khóa" else "Chưa khóa",
-                                        valueColor = if (pkBlocked) greenText else amberText,
-                                        onClick = { runNotificationFix() }
-                                    )
-                                    HyperDivider()
-                                    HyperIconRow(
-                                        icon = Icons.Rounded.Notifications,
-                                        iconColor = if (gmsInDoze) HyperColors.Green else HyperColors.Amber,
-                                        title = "Google Push miễn Doze",
-                                        valueText = if (gmsInDoze) "Đã miễn" else "Bị giới hạn",
-                                        valueColor = if (gmsInDoze) greenText else amberText,
-                                        onClick = { openFcmDiagnostics(context) }
-                                    )
+                                    if (isXiaomi) {
+                                        HyperDivider()
+                                        HyperIconRow(
+                                            icon = Icons.Rounded.Lock,
+                                            iconColor = if (pkBlocked) HyperColors.Green else HyperColors.Amber,
+                                            title = "Khóa PowerKeeper ghi đè",
+                                            valueText = if (pkBlocked) "Đã khóa" else "Chưa khóa",
+                                            valueColor = if (pkBlocked) greenText else amberText,
+                                            onClick = { runNotificationFix() }
+                                        )
+                                    }
                                     HyperDivider()
                                     HyperIconRow(
                                         icon = Icons.Rounded.Build,
-                                        iconColor = if (freezerOff) HyperColors.Green else HyperColors.Amber,
-                                        title = "Đóng băng ứng dụng nền",
-                                        valueText = if (freezerOff) "Đã tắt" else "Đang bật",
-                                        valueColor = if (freezerOff) greenText else amberText,
+                                        iconColor = if (sleepOptOff) HyperColors.Green else HyperColors.Amber,
+                                        title = "Chặn ngủ sâu (Doze & SmartPower)",
+                                        valueText = if (sleepOptOff) "Đã tối ưu" else "Đang bóp nền",
+                                        valueColor = if (sleepOptOff) greenText else amberText,
                                         onClick = { runNotificationFix() }
                                     )
                                 }
@@ -1170,8 +1260,10 @@ private fun FixerScreen(resumeTick: Int) {
                                                     busy = true
                                                     val ka = LocalAdbManager.applyAppKeepAlive(app.packageName, enable, isXiaomi)
                                                     val ml = if (enable) {
+                                                        LocalAdbManager.updatePowerAlarmWhitelist(add = listOf(app.packageName))
                                                         LocalAdbManager.updateMilletNoRestrict(add = listOf(app.packageName))
                                                     } else {
+                                                        LocalAdbManager.updatePowerAlarmWhitelist(remove = listOf(app.packageName))
                                                         LocalAdbManager.updateMilletNoRestrict(remove = listOf(app.packageName))
                                                     }
                                                     notifyLog = "${app.label}: Doze=$ka • MILLET=${if (ml.ok) "OK" else "Lỗi"}"
@@ -1493,7 +1585,7 @@ private fun FixerScreen(resumeTick: Int) {
                         progressValue = 0.65f
                         progressLabel = "Đang ẩn ${bloat.size} app thuần chữ Trung..."
                         val (okCount, secDenied) = LocalAdbManager.setChinaBloatEnabled(bloat, enable = false)
-                        val gboardSet = LocalAdbManager.preferGboardIfInstalled(allPkgs)
+                        val vnImeName = LocalAdbManager.preferVietnameseKeyboardIfNeeded(allPkgs)
                         progressValue = 1f
                         progressLabel = "Hoàn tất ẩn app thuần chữ Trung"
                         localeLog = buildString {
@@ -1502,7 +1594,7 @@ private fun FixerScreen(resumeTick: Int) {
                             } else {
                                 appendLine("Đã ẩn $okCount/${bloat.size} app thuần chữ Trung an toàn.")
                             }
-                            if (gboardSet) appendLine("Đã chuyển bàn phím mặc định sang Gboard.")
+                            if (vnImeName != null) appendLine("Đã chuyển bàn phím mặc định sang $vnImeName.")
                             if (secDenied) append("Lưu ý: bật 'USB debugging (Security settings)' nếu bị từ chối.")
                         }
                         busy = false
@@ -1569,6 +1661,7 @@ private fun FixerScreen(resumeTick: Int) {
                         LocalAdbManager.setPowerKeeperRestricted(false)
                         LocalAdbManager.applySystemKeepAlive(false)
                         LocalAdbManager.updateMilletNoRestrict(remove = priorityTargets)
+                        LocalAdbManager.updatePowerAlarmWhitelist(remove = priorityTargets)
                         LocalAdbManager.applyBatchAppKeepAlive(priorityTargets, allow = false, tryMiuiOps = false) { done, total ->
                             progressValue = 0.3f + 0.65f * (done.toFloat() / total.coerceAtLeast(1))
                             progressLabel = "Đang khôi phục ($done/$total)..."
@@ -1817,7 +1910,7 @@ private fun ConnectionSection(
 ) {
     if (state is AdbState.Connected) {
         val model = statusMap["model"].orEmpty().ifEmpty { state.host }
-        val miui = statusMap["miui"].orEmpty().ifEmpty { "Android" }
+        val osLabel = statusMap["hyperos"].orEmpty().ifEmpty { statusMap["miui"].orEmpty() }.ifEmpty { "Android" }
         val loc = statusMap["locales"].orEmpty().ifEmpty { "…" }
         HyperGroup {
             Row(
@@ -1837,7 +1930,7 @@ private fun ConnectionSection(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "$miui • Ngôn ngữ: $loc",
+                        text = "$osLabel • Ngôn ngữ: $loc",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -2099,4 +2192,15 @@ private fun openSystemLocaleSettings(context: Context) {
     for (intent in intents) {
         if (runCatching { context.startActivity(intent) }.isSuccess) return
     }
+}
+
+private fun openCloudMediaSettings(context: Context): Boolean {
+    val intents = listOf(
+        Intent("android.provider.action.PICK_IMAGES_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+    for (intent in intents) {
+        if (runCatching { context.startActivity(intent) }.isSuccess) return true
+    }
+    return false
 }

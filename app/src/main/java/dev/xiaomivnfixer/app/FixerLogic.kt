@@ -12,19 +12,6 @@ object FixerLogic {
     // other Xiaomi apps either ship native `vi` (Gallery/Notes/Clock/Weather/etc.) or fall back via `en-GB,en-US`.
     val EN_ONLY_FALLBACK_PACKAGES: Set<String> = setOf("com.miui.packageinstaller")
 
-    private val CHINA_VENDOR_PREFIXES: List<String> = listOf(
-        "com.miui.",
-        "com.xiaomi.",
-        "com.lbe.",
-        "com.mfashiongallery.",
-        "com.milink.",
-        "com.bsp.",
-        "miui.",
-        "com.sohu.inputmethod.",
-        "com.baidu.input",
-        "com.iflytek.inputmethod."
-    )
-
     // Safe-to-disable China-only apps that contain ONLY Chinese strings/feeds (never bootloop packages, 100% reversible).
     val SAFE_CHINA_ONLY_PACKAGES: List<String> = listOf(
         "com.miui.personalassistant",
@@ -41,18 +28,29 @@ object FixerLogic {
         "com.xiaomi.gamecenter"
     )
 
-    // Chinese preinstalled IMEs — only hidden if Gboard is installed so the phone never loses its keyboard.
+    // Chinese preinstalled IMEs — only hidden if a Vietnamese-capable keyboard is installed so the phone never loses its keyboard.
     val CHINA_IME_PACKAGES: List<String> = listOf(
         "com.sohu.inputmethod.sogou.xiaomi",
         "com.baidu.input_mi",
         "com.iflytek.inputmethod.miui"
     )
 
-    // Non-critical Xiaomi UI apps safe to force-stop after locale switch so English takes effect immediately.
+    // Popular Vietnamese-capable keyboards mapped to their IME component IDs (checked in order when switching off Chinese IMEs).
+    val VIETNAMESE_IME_COMPONENTS: List<Pair<String, String>> = listOf(
+        "com.google.android.inputmethod.latin" to "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
+        "com.vng.inputmethod.labankey" to "com.vng.inputmethod.labankey/.LatinIME",
+        "com.touchtype.swiftkey" to "com.touchtype.swiftkey/com.touchtype.KeyboardService"
+    )
+
+    const val GOOGLE_PHOTOS_PACKAGE: String = "com.google.android.apps.photos"
+    const val MI_GALLERY_PACKAGE: String = "com.miui.gallery"
+
+    // Non-critical Xiaomi UI apps safe to force-stop after locale switch so locale changes take effect immediately.
     val SAFE_RESTART_UI_PACKAGES: List<String> = listOf(
         "com.miui.packageinstaller",
         "com.android.settings",
         "com.miui.securitycenter",
+        "com.lbe.security.miui",
         "com.miui.gallery",
         "com.android.fileexplorer",
         "com.miui.notes",
@@ -60,6 +58,7 @@ object FixerLogic {
         "com.android.contacts",
         "com.android.deskclock",
         "com.android.calendar",
+        "com.xiaomi.calendar",
         "com.miui.calculator",
         "com.miui.weather2",
         "com.android.thememanager",
@@ -119,28 +118,51 @@ object FixerLogic {
     )
 
     val PRIORITY_APPS: Set<String> = setOf(
+        // Chat, calling & social
         "com.zing.zalo",
         "com.facebook.orca",
         "com.facebook.katana",
         "org.telegram.messenger",
+        "org.telegram.messenger.web",
         "com.whatsapp",
+        "com.whatsapp.w4b",
         "com.viber.voip",
         "com.instagram.android",
         "com.ss.android.ugc.trill",
+        "com.zhiliaoapp.musically",
         "com.discord",
         "jp.naver.line.android",
         "com.microsoft.teams",
         "com.Slack",
+        "com.larksuite.suite",
+        "com.skype.raider",
+        // Email, calendar, clock & core Google apps
         "com.google.android.gm",
+        "com.android.email",
         "com.microsoft.office.outlook",
         "com.google.android.calendar",
+        "com.xiaomi.calendar",
+        "com.android.calendar",
+        "com.android.deskclock",
         "com.google.android.apps.meetings",
+        "com.google.android.apps.tachyon",
+        "com.google.android.apps.messaging",
+        "com.google.android.apps.photos",
+        "com.google.android.apps.authenticator2",
+        "com.google.android.apps.docs",
+        "com.google.android.apps.maps",
+        "com.google.android.youtube",
+        "com.android.chrome",
         "us.zoom.videomeetings",
+        // Ride-hailing, delivery & e-commerce
         "com.shopee.vn",
+        "com.shopee.food.vn",
         "com.lazada.android",
+        "com.tiki.app.tikiandroid",
         "com.grabtaxi.passenger",
         "vn.be.app",
         "vn.xanhsm.customer",
+        // Identity, Vietnamese banking & e-wallets
         "com.vnid",
         "com.VCB",
         "vn.com.techcombank.bb.app",
@@ -150,8 +172,21 @@ object FixerLogic {
         "com.vnpay.vpbankonline",
         "mobile.acb.com.vn",
         "com.tpb.mb.gprsandroid",
+        "com.sacombank.ewallet",
+        "com.vnpay.Agribank3g",
+        "com.vnpay.hdbank",
+        "com.ocb.omniextra",
+        "com.shb.mb",
+        "com.vnpay.eximbank",
+        "com.msb.mb",
+        "vn.com.seabank.mb1",
         "com.mservice.momotransfer",
         "vn.com.vng.zalopay",
+        "com.bplus.vtpay",
+        "com.viettel.viettelpay",
+        // Popular VN keyboards & utility
+        "com.vng.inputmethod.labankey",
+        "com.spotify.music",
         "com.htetz.zyper"
     )
 
@@ -159,18 +194,22 @@ object FixerLogic {
         "RUN_IN_BACKGROUND",
         "RUN_ANY_IN_BACKGROUND",
         "WAKE_LOCK",
-        "START_FOREGROUND"
+        "START_FOREGROUND",
+        "SCHEDULE_EXACT_ALARM"
     )
 
     // Xiaomi MIUI/HyperOS vendor ops: 10008 = OP_AUTO_START, 10021 = OP_BACKGROUND_START_ACTIVITY.
     val MIUI_ALLOW_OPS: List<String> = listOf("10008", "10021")
 
-    // Safe PowerKeeper appops restriction to stop HyperOS from wiping MILLET/GMS whitelists (never disable/uninstall powerkeeper).
+    // Safe PowerKeeper appops restriction to stop HyperOS/MIUI from wiping MILLET/GMS whitelists (never disable/uninstall powerkeeper).
     val POWERKEEPER_RESTRICT_OPS: List<String> = listOf(
         "WRITE_SETTINGS",
         "GET_USAGE_STATS",
-        "RUN_IN_BACKGROUND"
+        "RUN_IN_BACKGROUND",
+        "RUN_ANY_IN_BACKGROUND"
     )
+
+    private val SAFE_TOKEN_REGEX = Regex("^[a-zA-Z0-9_.-]{2,255}$")
 
     fun isValidPackage(pkg: String): Boolean =
         pkg.length in 3..255 && PACKAGE_REGEX.matches(pkg)
@@ -257,10 +296,23 @@ object FixerLogic {
         return map
     }
 
-    fun resolveTargets(allInstalled: Set<String>): Pair<List<String>, List<String>> {
+    fun resolveTargets(
+        allInstalled: Set<String>,
+        extraProtected: Set<String> = emptySet()
+    ): Pair<List<String>, List<String>> {
         val fcm = FCM_PACKAGES.filter { it in allInstalled }
-        val apps = PRIORITY_APPS.filter { it in allInstalled && it !in fcm }
-        return fcm to apps
+        val fcmSet = fcm.toSet()
+        val bloatSet = SAFE_CHINA_ONLY_PACKAGES.toSet() + CHINA_IME_PACKAGES.toSet()
+        val apps = LinkedHashSet<String>()
+        for (pkg in PRIORITY_APPS) {
+            if (pkg in allInstalled && pkg !in fcmSet) apps.add(pkg)
+        }
+        for (pkg in extraProtected) {
+            if (isValidPackage(pkg) && pkg in allInstalled && pkg !in fcmSet && pkg !in bloatSet) {
+                apps.add(pkg)
+            }
+        }
+        return fcm to apps.toList()
     }
 
     /**
@@ -289,13 +341,18 @@ object FixerLogic {
 
     fun resolveSafeChinaBloat(allInstalled: Set<String>): List<String> {
         val out = SAFE_CHINA_ONLY_PACKAGES.filter { it in allInstalled }.toMutableList()
-        val hasVnKeyboard = "com.google.android.inputmethod.latin" in allInstalled ||
-            "com.vng.inputmethod.labankey" in allInstalled
+        val hasVnKeyboard = VIETNAMESE_IME_COMPONENTS.any { (pkg, _) -> pkg in allInstalled }
         if (hasVnKeyboard) {
             out.addAll(CHINA_IME_PACKAGES.filter { it in allInstalled })
         }
         return out
     }
+
+    fun isChinaIme(imeId: String): Boolean =
+        CHINA_IME_PACKAGES.any { pkg -> imeId.startsWith("$pkg/") || imeId == pkg }
+
+    fun pickPreferredVietnameseIme(installed: Set<String>): Pair<String, String>? =
+        VIETNAMESE_IME_COMPONENTS.firstOrNull { (pkg, _) -> pkg in installed }
 
     fun buildBatchPackageStateCommand(packages: List<String>, enable: Boolean): String {
         val safePkgs = packages.filter { isValidPackage(it) }
@@ -373,4 +430,42 @@ object FixerLogic {
         }
         return set.joinToString(",")
     }
+
+    /**
+     * Merges comma-separated allowlist tokens (preserving OEM entries like `myapplication` in `power_alarm_white_list`)
+     * using exact token matching so `com.google.android.gm` and `com.google.android.gms` never collide.
+     */
+    fun mergeCommaTokens(
+        existingRaw: String,
+        add: Iterable<String> = emptyList(),
+        remove: Iterable<String> = emptyList()
+    ): String {
+        val trimmed = existingRaw.trim()
+        val set = LinkedHashSet<String>()
+        if (trimmed.isNotEmpty() && !trimmed.equals("null", ignoreCase = true)) {
+            trimmed.split(',').map { it.trim() }.filter { SAFE_TOKEN_REGEX.matches(it) }.forEach { set.add(it) }
+        }
+        for (item in add) {
+            val clean = item.trim()
+            if (SAFE_TOKEN_REGEX.matches(clean)) set.add(clean)
+        }
+        for (item in remove) {
+            set.remove(item.trim())
+        }
+        return set.joinToString(",")
+    }
+
+    /**
+     * Builds the `mediaprovider/allowed_cloud_providers` value for Android 13+ Photo Picker
+     * so Google Photos is unlocked alongside Mi Gallery (and any existing OEM provider).
+     */
+    fun mergeCloudProviders(existingRaw: String, installedPackages: Set<String>): String {
+        val toAdd = mutableListOf<String>()
+        if (MI_GALLERY_PACKAGE in installedPackages) toAdd.add(MI_GALLERY_PACKAGE)
+        toAdd.add(GOOGLE_PHOTOS_PACKAGE)
+        return mergeMilletList(existingRaw, add = toAdd)
+    }
+
+    fun isGooglePhotosCloudAllowed(rawAllowedProviders: String): Boolean =
+        GOOGLE_PHOTOS_PACKAGE in parseMilletList(rawAllowedProviders)
 }

@@ -185,8 +185,14 @@ object ThemeCatalog {
     }
 
     fun openMiThemes(context: Context): Boolean {
-        val launch = context.packageManager.getLaunchIntentForPackage(MI_THEMES_PACKAGE) ?: return false
-        return runCatching { context.startActivity(launch) }.isSuccess
+        val intents = listOfNotNull(
+            context.packageManager.getLaunchIntentForPackage(MI_THEMES_PACKAGE),
+            Intent("com.miui.theme.action.VIEW_HOME").setPackage(MI_THEMES_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        for (intent in intents) {
+            if (runCatching { context.startActivity(intent) }.isSuccess) return true
+        }
+        return false
     }
 
     fun openMiThemesAppInfo(context: Context) {

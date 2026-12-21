@@ -1,1 +1,1 @@
-Sửa chuẩn công thức ngôn ngữ vi-VN,en-GB,en-US (giữ Thư viện/Ghi chú/Đồng hồ/Thời tiết Tiếng Việt đầy đủ, không rơi về chữ Trung do thiếu en-US), nhận diện thêm Laban Key, và vá lỗi ẩn hộp thoại xác nhận PackageInstaller trên Android 14/15.
+Tổng quát hóa toàn bộ bản fix cho mọi dòng Xiaomi/Redmi/POCO (MIUI 13/14 & HyperOS 1–4): mở khóa 1 chạm lấy ảnh Google Photos (Cloud Picker), tắt Deep+Light Doze/SmartPower/cắt mạng khi ngủ, bổ sung whitelist báo thức & MILLET, đánh thức + kiểm tra trực tiếp kết nối FCM, mở rộng danh sách app ngân hàng/chat VN và hỗ trợ đa bàn phím Việt.
